@@ -230,7 +230,7 @@ pub(super) fn translate(text: &str) -> Option<&'static str> {
         "Command\nPalette" => "Paleta\nkomandi",
         "Agent\nControl" => "Kontrola\nagenta",
         "Action\nJournal" => "Dnevnik\nradnji",
-        "About\nGridCraft" => "O programu\nGridCraft",
+        "About\nKoja Tables" => "O programu\nKoja Tables",
         "Share" => "Deli",
         "Add Chart\nElement" => "Dodaj element\ngrafikona",
         "Change\nChart Type" => "Promeni\ntip grafikona",

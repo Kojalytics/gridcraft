@@ -49,6 +49,11 @@ pub fn start() {
                     }
                     let mut app = SheetApp::new(session, services);
                     app.ui.system_theme = true;
+                    // A phone (Kojalytics): the interface a little smaller, through View › Interface
+                    // size. The browser build keeps no preferences, so nothing of it is saved.
+                    if crate::phone::is_phone() {
+                        app.ui.interface_scale = gridcraft_ui_egui::clamp_interface_scale(f64::from(crate::phone::zoom()) * 100.0).unwrap_or(100);
+                    }
                     // Follow the browser's language, except a CJK one: the web build has no system
                     // CJK fonts (none are bundled), so that interface would render as tofu.
                     let browser = gridcraft_ui_egui::i18n::Language::system();
@@ -75,7 +80,7 @@ pub fn start() {
         if let Some(el) = document.get_element_by_id(LOADING_ID) {
             match result {
                 Ok(()) => el.remove(),
-                Err(e) => el.set_inner_html(&format!("<p>GridKoja failed to start: {e:?}</p><p>A browser with WebGPU or WebGL2 is required.</p>")),
+                Err(e) => el.set_inner_html(&format!("<p>Koja Tables failed to start: {e:?}</p><p>A browser with WebGPU or WebGL2 is required.</p>")),
             }
         }
     });

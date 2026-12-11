@@ -127,7 +127,7 @@ fn name_box(app: &mut SheetApp, ui: &mut egui::Ui, t: &Tokens) {
                     app.run("formulas.defineName", json!({"name": target}))
                 };
                 if let Err(e) = r {
-                    app.message = Some(("GridKoja".into(), crate::clean_error(&e)));
+                    app.message = Some(("Koja Tables".into(), crate::clean_error(&e)));
                 }
                 app.grid.ensure_visible = true;
             }
