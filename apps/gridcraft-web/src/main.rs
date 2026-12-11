@@ -8,7 +8,7 @@
 //! (bytes arrive asynchronously through `Services::inbox`); Save downloads the file; dropped
 //! files are read asynchronously.
 //!
-//! URL query flags: `?webgl` forces WebGL2; `?sample=sales|budget|grades` opens a sample;
+//! URL query flags: `?webgl` forces WebGL2; `?sample=sales|budget|grades` opens a sample (sales without a flag, `?blank` none);
 //! `?host=parent` (inside an `<iframe>`) talks to a same-origin parent page instead: it sends the
 //! workbook to open and stores what GridKoja saves (`host`), and `&author=` names the user for
 //! notes and comments.

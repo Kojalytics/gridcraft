@@ -40,7 +40,9 @@ pub fn start() {
                     let q = if app_bridge.is_some() { String::new() } else { query() };
                     if let Some(name) = q.split(['?', '&']).find_map(|kv| kv.strip_prefix("sample=")) {
                         let _ = session.execute("file.new", serde_json::json!({"sample": name}));
-                    } else if q.contains("sample") {
+                    } else if app_bridge.is_none() && !q.contains("blank") {
+                        // Kojalytics: a visit opens the sales sample (a table, sparklines and two
+                        // charts), ready to try; `?blank` starts empty.
                         let _ = session.execute("file.new", serde_json::json!({"sample": "sales"}));
                     }
                     let mut services = services(inbox.clone(), cc.egui_ctx.clone());
