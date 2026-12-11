@@ -655,6 +655,33 @@ pub fn show(app: &mut SheetApp, ui: &mut egui::Ui) {
         }
         view.scroll -= d / z;
     }
+    // Let go mid-swipe, the sheet coasts on and slows down, as phone lists do; a touch stops it.
+    let coast_id = pan_id.with("coast");
+    let mut coast = ui.ctx().data(|d| d.get_temp::<egui::Vec2>(coast_id));
+    if touch_pan && resp.drag_stopped() {
+        coast = Some(ui.input(|i| i.pointer.velocity())).filter(|v| v.length() > 200.0);
+    } else if ui.input(|i| i.pointer.any_down() || i.any_touches()) {
+        coast = None;
+    }
+    if let Some(v) = coast {
+        let dt = ui.input(|i| i.stable_dt).min(0.05);
+        let z = if paper { make_geo(app, view.scroll).z } else { sh.zoom as f32 / 100.0 * DISPLAY_SCALE };
+        let mut d = v * dt;
+        if sh.right_to_left {
+            d.x = -d.x;
+        }
+        view.scroll -= d / z;
+        // Slows to a third in about half a second, as on iOS.
+        let v = v * (-dt / 0.45).exp();
+        coast = (v.length() >= 30.0).then_some(v);
+        ui.ctx().request_repaint();
+    }
+    ui.ctx().data_mut(|d| match coast {
+        Some(v) => {
+            d.insert_temp(coast_id, v);
+        }
+        None => d.remove::<egui::Vec2>(coast_id),
+    });
     ui.ctx().data_mut(|d| d.insert_temp(pan_id, touch_pan));
     // The zoom glides to its step like egui eases a wheel notch (90% of the way in 0.1 s), or goes
     // there at once without animations (as for the selection outline below: View › Animations
