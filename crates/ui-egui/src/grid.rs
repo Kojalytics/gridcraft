@@ -637,6 +637,25 @@ pub fn show(app: &mut SheetApp, ui: &mut egui::Ui) {
             view.scroll -= d / z;
         }
     }
+    // Touch: a finger dragged over the cells scrolls the sheet, as in phone spreadsheet apps (a
+    // tap still selects). The choice is made when the drag starts and holds until it ends.
+    let pan_id = resp.id.with("touch_pan");
+    let mut touch_pan = ui.ctx().data(|d| d.get_temp::<bool>(pan_id)).unwrap_or(false);
+    if resp.drag_started() {
+        let origin = ui.input(|i| i.pointer.press_origin());
+        touch_pan = ui.input(|i| i.any_touches()) && origin.zip(app.grid.cells_rect).is_some_and(|(p, cells)| cells.contains(p));
+    } else if !resp.dragged() && !resp.drag_stopped() {
+        touch_pan = false;
+    }
+    if touch_pan && resp.dragged() {
+        let z = if paper { make_geo(app, view.scroll).z } else { sh.zoom as f32 / 100.0 * DISPLAY_SCALE };
+        let mut d = ui.input(|i| i.pointer.delta());
+        if sh.right_to_left {
+            d.x = -d.x;
+        }
+        view.scroll -= d / z;
+    }
+    ui.ctx().data_mut(|d| d.insert_temp(pan_id, touch_pan));
     // The zoom glides to its step like egui eases a wheel notch (90% of the way in 0.1 s), or goes
     // there at once without animations (as for the selection outline below: View › Animations
     // off, egui's off in the headless harness, or a screenshot on its way).
@@ -750,8 +769,10 @@ pub fn show(app: &mut SheetApp, ui: &mut egui::Ui) {
     }
     // Interaction.
     let previous_popups = (app.grid.filter_menu, app.grid.list_picker, app.grid.header_menu);
-    crate::paper_view::interact(app, ui, &resp, &geo, sh, &wb);
-    interact(app, ui, &resp, &geo, sh, &wb);
+    if !touch_pan {
+        crate::paper_view::interact(app, ui, &resp, &geo, sh, &wb);
+        interact(app, ui, &resp, &geo, sh, &wb);
+    }
     crate::text_box::show(app, ui, &geo, sh);
     if app.editor.as_ref().is_some_and(|e| !e.from_formula_bar) {
         in_cell_editor(app, ui, &geo, sh, &wb);
