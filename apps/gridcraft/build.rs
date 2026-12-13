@@ -14,10 +14,10 @@ fn main() {
     }
     let mut res = winresource::WindowsResource::new();
     res.set_icon("../../assets/app-icon/gridcraft.ico")
-        .set("ProductName", "GridKoja")
-        .set("FileDescription", "GridKoja spreadsheet")
+        .set("ProductName", "Koja Tables")
+        .set("FileDescription", "Koja Tables spreadsheet")
         .set("CompanyName", "Kojalytics")
-        .set("LegalCopyright", "Copyright (c) the GridKoja authors. MIT OR Apache-2.0.")
+        .set("LegalCopyright", "Copyright (c) the Koja Tables authors. MIT OR Apache-2.0.")
         .set("OriginalFilename", "gridcraft.exe")
         .set("InternalName", "gridcraft");
     if let Err(e) = res.compile() {
