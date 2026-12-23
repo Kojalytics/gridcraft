@@ -174,7 +174,7 @@ fn tree() -> Vec<(&'static str, Vec<Entry>)> {
             vec![
                 ("Agent Control (MCP)…", "dialog:agents", None),
                 ("Contributors…", "dialog:about:Contributors", None),
-                ("GridKoja on kojalytics.com", "url:https://www.kojalytics.com/koja-apps", None),
+                ("Koja Tables on kojalytics.com", "url:https://www.kojalytics.com/koja-apps", None),
             ],
         ),
     ]
@@ -200,8 +200,8 @@ fn select_theme(app: &mut SheetApp, id: &str) -> bool {
 impl NativeMenu {
     pub fn install(ctx: &egui::Context) -> NativeMenu {
         let menu = Menu::new();
-        let app_menu = Submenu::new("GridKoja", true);
-        let about = MenuItem::with_id("dialog:about", "About GridKoja", true, None);
+        let app_menu = Submenu::new("Koja Tables", true);
+        let about = MenuItem::with_id("dialog:about", "About Koja Tables", true, None);
         let _ = app_menu.append_items(&[
             &about,
             &PredefinedMenuItem::separator(),

@@ -7,9 +7,9 @@
   <key>CFBundleDevelopmentRegion</key>
   <string>en</string>
   <key>CFBundleDisplayName</key>
-  <string>GridKoja</string>
+  <string>Koja Tables</string>
   <key>CFBundleName</key>
-  <string>GridKoja</string>
+  <string>Koja Tables</string>
   <key>CFBundleExecutable</key>
   <string>GridKoja</string>
   <key>CFBundleIdentifier</key>
@@ -43,9 +43,9 @@
   <key>NSRequiresAquaSystemAppearance</key>
   <false/>
   <key>NSHumanReadableCopyright</key>
-  <string>Copyright © the GridKoja authors. MIT OR Apache-2.0.</string>
+  <string>Copyright © the Koja Tables authors. MIT OR Apache-2.0.</string>
 
-  <!-- Files GridKoja opens. Rank Alternate: it's offered under "Open With" without taking
+  <!-- Files Koja Tables opens. Rank Alternate: it's offered under "Open With" without taking
        over the default app (Numbers, another spreadsheet) for these types. -->
   <key>CFBundleDocumentTypes</key>
   <array>
