@@ -55,10 +55,9 @@ fn cell_criterion(v: &Value) -> Option<Criterion> {
             let s: &str = t;
             let has_op = s.starts_with(['=', '<', '>']);
             let plain_text = !has_op
-                && gridcraft_core::parse::parse_number_text(s).is_none()
-                && !s.eq_ignore_ascii_case("TRUE")
-                && !s.eq_ignore_ascii_case("FALSE")
-                && CellError::parse(s).is_none();
+                && gridcraft_core::parse::parse_typed_number(s, gridcraft_core::DateSystem::D1900).is_none()
+                && gridcraft_core::region::current().parse_boolean(s).is_none()
+                && gridcraft_core::region::current().parse_error(s).is_none();
             if plain_text && !s.ends_with('*') { Some(Criterion::parse(&Value::from(format!("{s}*")))) } else { Some(Criterion::parse(v)) }
         }
         other => Some(Criterion::parse(other)),

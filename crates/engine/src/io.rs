@@ -2,6 +2,7 @@
 
 use std::fmt::Write as _;
 
+use gridcraft_core::region;
 use gridcraft_core::{CellRef, RangeRef};
 use gridcraft_model::{Sheet, Workbook};
 
@@ -207,7 +208,11 @@ pub fn save_bytes_as(wb: &Workbook, path: &str, kind: FileKind) -> Result<Vec<u8
         FileKind::Xlsb => Err(EngineError::Other("XLSB is supported for data import only. Save as .xlsx or another supported export format.".into())),
         FileKind::Ods => Err(EngineError::Other("ODS is supported for data import only. Save as .xlsx or another supported export format.".into())),
         // A workbook read from CSV keeps the separator it was read with (a `;` file stays `;`).
-        FileKind::Csv => wb.sheet(sheet).map(|sh| csv(wb, sh, wb.csv_delimiter.unwrap_or(b','))).transpose().map(Option::unwrap_or_default),
+        FileKind::Csv => wb
+            .sheet(sheet)
+            .map(|sh| csv(wb, sh, wb.csv_delimiter.unwrap_or(if region::current().spec.decimal == ',' { b';' } else { b',' })))
+            .transpose()
+            .map(Option::unwrap_or_default),
         FileKind::Tsv => wb.sheet(sheet).map(|sh| csv(wb, sh, b'\t')).transpose().map(Option::unwrap_or_default),
         FileKind::Json => serde_json::to_vec_pretty(wb).map_err(|e| EngineError::Other(e.to_string())),
         FileKind::Html => to_html(wb, sheet).map(String::into_bytes),
@@ -232,14 +237,24 @@ pub fn source_dir(path: &str) -> Option<std::path::PathBuf> {
 /// characters in each cell" (Microsoft Support, *Excel formatting and features that are not
 /// transferred to other file formats*): number formats applied, never column-width `#####`.
 fn csv(wb: &Workbook, sh: &Sheet, delimiter: u8) -> Result<Vec<u8>> {
+    let region = region::current();
     gridcraft_xlsx::write_csv(sh, delimiter, |c| {
+        // Commas between the fields: an English file, whatever the region (`read_csv` reads it so).
+        if delimiter == b','
+            && !region.is_en_us()
+            && let gridcraft_core::Value::Number(number) = sh.value(c)
+        {
+            let shown = crate::display::format(&sh.value(c), "yyyy-mm-dd", wb).text;
+            let is_date = crate::display::number_format(wb.styles.get(sh.style_id(c)).num_fmt.as_str()).is_date();
+            return if is_date && number.fract() == 0.0 { shown } else { number.to_string() };
+        }
         // General's grid-width formatting rounds large identifiers to scientific notation.
         // Delimited files have no column width, so preserve the whole numeric value instead.
         if wb.styles.get(sh.style_id(c)).num_fmt.as_str().eq_ignore_ascii_case("General")
             && let gridcraft_core::Value::Number(number) = sh.value(c)
             && number.is_finite()
         {
-            number.to_string()
+            region.digits(&number.to_string())
         } else {
             crate::display::value_text(wb, sh, c)
         }

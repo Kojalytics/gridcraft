@@ -46,7 +46,7 @@ pub fn edit_text(wb: &Workbook, sheet: &Sheet, c: CellRef) -> String {
     if cell.formula.is_some() || !parsed(code).is_date() {
         return raw;
     }
-    let reads_back = |s: &str| matches!(gridcraft_core::parse::parse_input(s, wb.date_system).value, Value::Number(m) if (m - n).abs() < 1e-9);
+    let reads_back = |s: &str| matches!(gridcraft_core::parse::parse_typed(s, wb.date_system).value, Value::Number(m) if (m - n).abs() < 1e-9);
     let shown = format(&cell.value, code, wb).text;
     if reads_back(&shown) {
         return shown;
@@ -62,6 +62,48 @@ pub fn edit_text(wb: &Workbook, sheet: &Sheet, c: CellRef) -> String {
         format!("{date} {time}")
     };
     if reads_back(&iso) { iso } else { raw }
+}
+
+/// [`edit_text`] as a person in this process's region would type it: `=SUMME(A1;1,5)`, `12,5%`.
+/// Typing it back (`cell.set` with `typed`) gives the same cell.
+pub fn typed_text(wb: &Workbook, sheet: &Sheet, si: usize, c: CellRef) -> String {
+    let Some(cell) = sheet.cell(c) else { return String::new() };
+    let region = gridcraft_core::region::current();
+    if let Some(f) = &cell.formula {
+        return format!("={}", typed_formula(wb, si, &f.text));
+    }
+    match &cell.value {
+        Value::Number(n) => {
+            let format = parsed(wb.styles.get(cell.style).num_fmt.as_str());
+            if format.is_date() {
+                let text = edit_text(wb, sheet, c);
+                // A serial number when the format can't be typed back.
+                if text == sheet.input_text(c) { region.digits(&text) } else { text }
+            } else if format.is_percent() {
+                region.digits(&format!("{}%", gridcraft_core::number_to_text(n * 100.0)))
+            } else {
+                region.digits(&gridcraft_core::number_to_text(*n))
+            }
+        }
+        Value::Bool(b) => region.boolean(*b).into(),
+        Value::Error(e) => region.error(*e).into(),
+        // Text that would be read as something else starts with an apostrophe.
+        Value::Text(t) if wb.styles.get(cell.style).num_fmt.as_str() != "@" => {
+            let reads_as_text = matches!(gridcraft_core::parse::parse_typed(t, wb.date_system).value, Value::Text(_));
+            if t.is_empty() || (reads_as_text && !t.starts_with(['=', '\''])) { t.to_string() } else { format!("'{t}") }
+        }
+        _ => sheet.input_text(c),
+    }
+}
+
+/// A formula's text without `=`, from the syntax of files to that of this process's region.
+pub fn typed_formula(wb: &Workbook, si: usize, text: &str) -> String {
+    let syntax = gridcraft_formula::FormulaLocale::current();
+    if syntax == gridcraft_formula::FormulaLocale::En {
+        return text.to_string();
+    }
+    let known = |name: &str| wb.name(name, si).is_some() || wb.table(name).is_some();
+    gridcraft_formula::parse(text).and_then(|e| gridcraft_formula::print_input(&e, syntax, known)).unwrap_or_else(|_| text.to_string())
 }
 
 /// Whether `c` has a formula that must not be shown: its cell is formatted Hidden on a

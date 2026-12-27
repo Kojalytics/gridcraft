@@ -232,20 +232,23 @@ impl Value {
             Value::Empty => Ok(0.0),
             Value::Number(n) => Ok(*n),
             Value::Bool(b) => Ok(if *b { 1.0 } else { 0.0 }),
-            Value::Text(t) => crate::parse::parse_number_text_in(t, sys).ok_or(CellError::Value),
+            Value::Text(t) => crate::parse::parse_typed_number(t, sys).ok_or(CellError::Value),
             Value::Error(e) => Err(*e),
             Value::Array(a) => a.data.first().map(|v| v.to_number_in(sys)).unwrap_or(Ok(0.0)),
         }
     }
-    /// Coercion to text as `&` does it.
+    /// Coercion to text as `&` does it, in this process's region.
     pub fn to_text(&self) -> Result<String, CellError> {
+        self.to_text_in(crate::region::current())
+    }
+    fn to_text_in(&self, region: &crate::region::Region) -> Result<String, CellError> {
         match self {
             Value::Empty => Ok(String::new()),
-            Value::Number(n) => Ok(number_to_text(*n)),
-            Value::Bool(b) => Ok(if *b { "TRUE".into() } else { "FALSE".into() }),
+            Value::Number(n) => Ok(region.digits(&number_to_text(*n))),
+            Value::Bool(b) => Ok(region.boolean(*b).into()),
             Value::Text(t) => Ok(t.to_string()),
             Value::Error(e) => Err(*e),
-            Value::Array(a) => a.data.first().map(|v| v.to_text()).unwrap_or(Ok(String::new())),
+            Value::Array(a) => a.data.first().map(|v| v.to_text_in(region)).unwrap_or(Ok(String::new())),
         }
     }
     /// Coercion to a boolean as `IF` does it.
@@ -254,24 +257,16 @@ impl Value {
             Value::Empty => Ok(false),
             Value::Number(n) => Ok(*n != 0.0),
             Value::Bool(b) => Ok(*b),
-            Value::Text(t) => {
-                if t.eq_ignore_ascii_case("TRUE") {
-                    Ok(true)
-                } else if t.eq_ignore_ascii_case("FALSE") {
-                    Ok(false)
-                } else {
-                    Err(CellError::Value)
-                }
-            }
+            Value::Text(t) => crate::region::current().parse_boolean(t).ok_or(CellError::Value),
             Value::Error(e) => Err(*e),
             Value::Array(a) => a.data.first().map(|v| v.to_bool()).unwrap_or(Ok(false)),
         }
     }
-    /// Display text with General formatting (for logs, CSV and tests).
+    /// Text with General formatting as files write it: en-US, whatever the region.
     pub fn display(&self) -> String {
         match self {
             Value::Error(e) => e.as_str().to_string(),
-            v => v.to_text().unwrap_or_default(),
+            v => v.to_text_in(crate::region::en_us()).unwrap_or_default(),
         }
     }
     /// Type rank for comparison and sorting: numbers < text < booleans < errors; empty sorts last.

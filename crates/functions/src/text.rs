@@ -1,6 +1,7 @@
 //! Text functions.
 
-use gridcraft_core::parse::parse_number_text_in;
+use gridcraft_core::parse::{parse_number_text_in, parse_typed_number};
+use gridcraft_core::region;
 use gridcraft_core::{CellError, Value, number_to_text};
 
 use crate::criteria::wildcard_find;
@@ -300,15 +301,15 @@ fn value(a: &[Arg], c: &mut dyn Ctx) -> R<Value> {
         Value::Number(n) => num_val(n),
         Value::Empty => num_val(0.0),
         Value::Error(e) => Err(e),
-        Value::Text(t) => parse_number_text_in(&t, c.date_system()).ok_or(CellError::Value).and_then(num_val),
+        Value::Text(t) => parse_typed_number(&t, c.date_system()).ok_or(CellError::Value).and_then(num_val),
         _ => Err(CellError::Value),
     }
 }
 
 fn numbervalue(a: &[Arg], c: &mut dyn Ctx) -> R<Value> {
     let s = text(a, 0)?;
-    let dec = if a.len() > 1 { text(a, 1)?.chars().next().ok_or(CellError::Value)? } else { '.' };
-    let grp = if a.len() > 2 { text(a, 2)?.chars().next().ok_or(CellError::Value)? } else { ',' };
+    let dec = if a.len() > 1 { text(a, 1)?.chars().next().ok_or(CellError::Value)? } else { region::current().spec.decimal };
+    let grp = if a.len() > 2 { text(a, 2)?.chars().next().ok_or(CellError::Value)? } else { region::current().spec.group };
     if dec == grp {
         return Err(CellError::Value);
     }
@@ -371,7 +372,7 @@ fn format_fixed(x: f64, decimals: i64, commas: bool) -> String {
         out.push('.');
         out.push_str(&f);
     }
-    out
+    region::current().digits(&out)
 }
 
 fn rounded(a: &[Arg], default_dec: f64) -> R<(f64, i64)> {
@@ -398,7 +399,11 @@ fn fixed(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
 fn dollar(a: &[Arg], _c: &mut dyn Ctx) -> R<Value> {
     let (r, d) = rounded(a, 2.0)?;
     let body = format_fixed(r, d, true);
-    text_val(if r < 0.0 { format!("(${body})") } else { format!("${body}") })
+    let spec = &region::current().spec;
+    if !spec.currency_first {
+        return text_val(format!("{}{body} {}", if r < 0.0 { "-" } else { "" }, spec.currency));
+    }
+    text_val(if r < 0.0 { format!("({}{body})", spec.currency) } else { format!("{}{body}", spec.currency) })
 }
 
 // ---------------------------------------------------------------------------------------------

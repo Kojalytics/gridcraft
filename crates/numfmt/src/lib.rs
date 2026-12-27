@@ -1,5 +1,6 @@
 //! GridKoja number formats: Excel format codes (`#,##0.00;[Red](#,##0.00)`, dates, fractions,
-//! scientific…), the General display format and the `TEXT()` worksheet function. en-US only.
+//! scientific…), the General display format and the `TEXT()` worksheet function. Codes are en-US;
+//! what they show follows the region of this process ([`gridcraft_core::region`]).
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
 #![forbid(unsafe_code)]
 
@@ -10,7 +11,7 @@ mod render;
 
 use std::sync::Arc;
 
-use gridcraft_core::{CellError, DateSystem, Value};
+use gridcraft_core::{CellError, DateSystem, Value, region};
 
 pub use builtin::{builtin_format, builtin_id};
 pub use decimal::format_general_fit;
@@ -126,7 +127,9 @@ impl NumberFormat {
     fn parse_inner(code: &str, uncapped: bool) -> NumberFormat {
         #[cfg(test)]
         parse_cache::count_parse();
-        let trimmed = code.trim();
+        // Built-in dates and times look the way the region writes them.
+        let shown = region::current().format_code(code);
+        let trimmed = shown.trim();
         // `checkbox` marks a checkbox cell (Insert › Checkbox): TRUE/FALSE draw as a box, any other
         // value displays as General.
         if trimmed.is_empty() || trimmed.eq_ignore_ascii_case("general") || trimmed == "checkbox" || (!uncapped && too_long(code)) {
@@ -134,7 +137,7 @@ impl NumberFormat {
                 inner: Arc::new(Inner { code: code.to_string(), general: true, sections: Vec::new(), num_sections: 0, text_section: None }),
             };
         }
-        let sections = parse::parse_sections(code);
+        let sections = parse::parse_sections(shown);
         let len = sections.len();
         let last_is_text = sections.last().is_some_and(|s| s.kind == SecKind::Text);
         let text_section = if len >= 4 {
@@ -308,11 +311,11 @@ impl NumberFormat {
 pub fn format_value(v: &Value, fmt: &NumberFormat, sys: DateSystem) -> Formatted {
     match v {
         Value::Empty => Formatted::default(),
-        Value::Number(n) if !n.is_finite() => Formatted { text: CellError::Num.as_str().into(), ..Formatted::default() },
+        Value::Number(n) if !n.is_finite() => Formatted { text: region::current().error(CellError::Num).into(), ..Formatted::default() },
         Value::Number(n) => fmt.format_number(*n, sys).0,
         Value::Text(t) => fmt.format_text(t),
-        Value::Bool(b) => Formatted { text: if *b { "TRUE" } else { "FALSE" }.into(), ..Formatted::default() },
-        Value::Error(e) => Formatted { text: e.as_str().into(), ..Formatted::default() },
+        Value::Bool(b) => Formatted { text: region::current().boolean(*b).into(), ..Formatted::default() },
+        Value::Error(e) => Formatted { text: region::current().error(*e).into(), ..Formatted::default() },
         Value::Array(a) => match a.data.first() {
             Some(Value::Array(_)) | None => Formatted::default(),
             Some(first) => format_value(first, fmt, sys),
@@ -402,13 +405,14 @@ pub fn text_function(v: &Value, code: &str, sys: DateSystem) -> Result<String, C
     if too_long(code) {
         return Err(CellError::Value);
     }
-    let fmt = NumberFormat::parse_cached(code);
+    let code = region::current().text_code(code);
+    let fmt = NumberFormat::parse_cached(&code);
     let n = match v.scalar() {
         Value::Error(e) => return Err(e),
         Value::Empty => 0.0,
         Value::Number(n) => n,
-        Value::Bool(b) => return Ok(fmt.format_text(if b { "TRUE" } else { "FALSE" }).text),
-        Value::Text(t) => match gridcraft_core::parse::parse_number_text(&t) {
+        Value::Bool(b) => return Ok(fmt.format_text(region::current().boolean(b)).text),
+        Value::Text(t) => match gridcraft_core::parse::parse_typed_number(&t, DateSystem::D1900) {
             Some(n) => n,
             None => return Ok(fmt.format_text(&t).text),
         },

@@ -122,6 +122,19 @@ pub fn specs() -> Vec<CommandSpec> {
 /// format). Inherits the destination's cell, row or column style, including its number
 /// format, before parsing. Errors when the formula can't be parsed.
 pub(crate) fn input_to_cell(input: &str, sheet: usize, at: CellRef, wb: &mut gridcraft_model::Workbook) -> Result<Option<Cell>> {
+    entry(input, sheet, at, wb, false)
+}
+
+/// [`input_to_cell`] for what a person typed or pasted: numbers, dates and formulas as this
+/// process's region writes them.
+pub(crate) fn typed_to_cell(input: &str, sheet: usize, at: CellRef, wb: &mut gridcraft_model::Workbook) -> Result<Option<Cell>> {
+    entry(input, sheet, at, wb, true)
+}
+
+fn entry(input: &str, sheet: usize, at: CellRef, wb: &mut gridcraft_model::Workbook, typed: bool) -> Result<Option<Cell>> {
+    let sys = wb.date_system;
+    let read = |s: &str| if typed { gridcraft_core::parse::parse_typed(s, sys) } else { gridcraft_core::parse::parse_input(s, sys) };
+    let syntax = if typed { gridcraft_formula::FormulaLocale::current() } else { gridcraft_formula::FormulaLocale::En };
     let style = wb.sheet(sheet).map(|sh| sh.style_id(at)).unwrap_or_default();
     if input.is_empty() {
         let c = Cell { value: Value::Empty, formula: None, style };
@@ -134,19 +147,20 @@ pub(crate) fn input_to_cell(input: &str, sheet: usize, at: CellRef, wb: &mut gri
     let is_formula = input.starts_with('=')
         || (input.len() > 1
             && (input.starts_with('+') || input.starts_with('-'))
-            && gridcraft_core::parse::parse_number_text(input).is_none()
+            && !matches!(read(input).value, Value::Number(_))
             && input.chars().nth(1).is_some_and(|c| c.is_ascii_alphabetic() || c == '('));
     if is_formula {
         let body = input.strip_prefix('=').unwrap_or(input);
         // Excel closes missing parentheses for you.
         let mut text = body.to_string();
-        let mut parsed = gridcraft_formula::parse(&text);
+        let known = |name: &str| wb.name(name, sheet).is_some() || wb.table(name).is_some();
+        let mut parsed = gridcraft_formula::parse_input(&text, syntax, known);
         for _ in 0..8 {
             if parsed.is_ok() {
                 break;
             }
             text.push(')');
-            parsed = gridcraft_formula::parse(&text);
+            parsed = gridcraft_formula::parse_input(&text, syntax, known);
         }
         let expr = parsed.map_err(|e| EngineError::Other(format!("There's a problem with this formula: {e}")))?;
         let expr = wb.name_call_case(expr);
@@ -176,8 +190,17 @@ pub(crate) fn input_to_cell(input: &str, sheet: usize, at: CellRef, wb: &mut gri
         }
         return Ok(Some(cell));
     }
-    let parsed = gridcraft_core::parse::parse_input(input, wb.date_system);
+    let mut parsed = read(input);
     let mut style = style;
+    // As in Excel, a plain number typed into a percentage cell is a percentage: 15 is 15%.
+    if typed
+        && parsed.format.is_none()
+        && let Value::Number(n) = parsed.value
+        && n.abs() >= 1.0
+        && crate::display::number_format(wb.styles.get(style).num_fmt.as_str()).is_percent()
+    {
+        parsed.value = Value::number(n / 100.0);
+    }
     if let Some(code) = parsed.format {
         let cur = wb.styles.get(style).num_fmt.as_str().to_string();
         if cur == "General" {
@@ -222,6 +245,8 @@ fn cell_set(s: &mut Session, p: &Json) -> Result<Json> {
     // Both spellings take a string, number or boolean, as typed (#697).
     let input = p.get("input").or_else(|| p.get("value")).map(json_to_input).ok_or_else(|| bad("cell.set", "missing `input` (or `value`)"))?;
     let array = bool_param(p, "array").unwrap_or(false);
+    // `typed`: the input is written the way the region of this process writes it.
+    let read = if bool_param(p, "typed").unwrap_or(false) { typed_to_cell } else { input_to_cell };
     let d = s.doc()?;
     if let Some(sh) = d.wb.sheet(sheet)
         && sh.is_protected()
@@ -241,7 +266,7 @@ fn cell_set(s: &mut Session, p: &Json) -> Result<Json> {
             if !range.is_single() && cx.wb.sheet(sheet).is_some_and(|sh| sh.tables.iter().any(|t| t.range.intersects(&range))) {
                 return Err(EngineError::Other("Multi-cell array formulas aren't allowed in tables.".into()));
             }
-            let mut cell = input_to_cell(&input, sheet, range.start, &mut cx.wb)?.unwrap_or_default();
+            let mut cell = read(&input, sheet, range.start, &mut cx.wb)?.unwrap_or_default();
             if let Some(f) = cell.formula.as_mut() {
                 std::sync::Arc::make_mut(f).array = Some(range);
             }
@@ -257,7 +282,7 @@ fn cell_set(s: &mut Session, p: &Json) -> Result<Json> {
             cx.touch(sheet, range.start);
             return Ok(Json::Null);
         }
-        let cell = input_to_cell(&input, sheet, at, &mut cx.wb)?;
+        let cell = read(&input, sheet, at, &mut cx.wb)?;
         let sh = cx.sheet_mut(sheet)?;
         match cell {
             Some(c) => sh.set_cell(at, c),
@@ -337,8 +362,9 @@ fn range_fill(s: &mut Session, p: &Json) -> Result<Json> {
     let ranges = target_ranges(s, p)?;
     let input = str_param(p, "input").unwrap_or("").to_string();
     let origin = s.doc()?.selection.active;
+    let read = if bool_param(p, "typed").unwrap_or(false) { typed_to_cell } else { input_to_cell };
     edit(s, |cx| {
-        let base = input_to_cell(&input, sheet, origin, &mut cx.wb)?;
+        let base = read(&input, sheet, origin, &mut cx.wb)?;
         for r in &ranges {
             if r.count() > 2_000_000 {
                 return Err(bad("range.fill", "range too large"));
@@ -801,7 +827,7 @@ fn paste_text(s: &mut Session, p: &Json, text: &str) -> Result<Json> {
         for (ri, row) in rows.iter().enumerate() {
             for (ci, v) in row.iter().enumerate() {
                 let Some(c) = at.offset(ri as i64, ci as i64) else { continue };
-                let mut cell = input_to_cell(v, sheet, c, &mut cx.wb).unwrap_or_else(|_| Some(Cell::value(Value::text(v.as_str()))));
+                let mut cell = typed_to_cell(v, sheet, c, &mut cx.wb).unwrap_or_else(|_| Some(Cell::value(Value::text(v.as_str()))));
                 if let Some(cl) = cell.as_mut() {
                     numeric_from_html(cl, v, html.get(ri).and_then(|r| r.get(ci)), &mut cx.wb);
                 }
@@ -1469,7 +1495,7 @@ fn find(s: &mut Session, p: &Json) -> Result<Json> {
                 let text = if values || cell.formula.is_none() || crate::display::formula_hidden(&d.wb, sh, c) {
                     crate::display::cell_text(&d.wb, sh, c)
                 } else {
-                    cell.input_text()
+                    crate::display::typed_text(&d.wb, sh, si, c)
                 };
                 matches(&text, &what, case, whole).then_some((c, text))
             })
@@ -1513,8 +1539,11 @@ fn replace(s: &mut Session, p: &Json) -> Result<Json> {
         let sheets: Vec<usize> = if workbook { (0..cx.wb.sheets.len()).collect() } else { vec![cx.wb.active_sheet] };
         let mut n = 0;
         for si in sheets {
-            let cells: Vec<(CellRef, String)> =
-                cx.wb.sheet(si).map(|sh| sh.cells.iter().map(|(c, _)| (c, sh.input_text(c))).collect()).unwrap_or_default();
+            let cells: Vec<(CellRef, String)> = cx
+                .wb
+                .sheet(si)
+                .map(|sh| sh.cells.iter().map(|(c, _)| (c, crate::display::typed_text(&cx.wb, sh, si, c))).collect())
+                .unwrap_or_default();
             for (c, text) in cells {
                 if !all && c != active {
                     continue;
@@ -1529,7 +1558,7 @@ fn replace(s: &mut Session, p: &Json) -> Result<Json> {
                 } else {
                     replace_ci(&text, &what, &with)
                 };
-                let cell = input_to_cell(&new, si, c, &mut cx.wb).unwrap_or_else(|_| Some(Cell::value(Value::text(new.as_str()))));
+                let cell = typed_to_cell(&new, si, c, &mut cx.wb).unwrap_or_else(|_| Some(Cell::value(Value::text(new.as_str()))));
                 let sh = cx.sheet_mut(si)?;
                 match cell {
                     Some(cell) => sh.set_cell(c, cell),

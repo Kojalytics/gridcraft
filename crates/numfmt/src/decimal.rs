@@ -136,6 +136,10 @@ pub(crate) fn fixed(a: f64, decimals: usize) -> (String, String) {
 /// General format squeezed into `max_chars` characters. Excel shows fewer decimals, then
 /// scientific notation, then "####" when a column is narrow; `None` means the caller paints "####".
 pub fn format_general_fit(n: f64, max_chars: usize) -> Option<String> {
+    general_fit(n, max_chars).map(|s| gridcraft_core::region::current().digits(&s))
+}
+
+fn general_fit(n: f64, max_chars: usize) -> Option<String> {
     if !n.is_finite() {
         return None;
     }

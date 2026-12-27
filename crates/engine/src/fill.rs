@@ -26,13 +26,19 @@ pub enum FillMode {
 fn lists() -> Vec<Vec<String>> {
     let short_days: Vec<String> = WEEKDAYS.iter().map(|d| d.get(..3).unwrap_or(d).to_string()).collect();
     let short_months: Vec<String> = MONTHS.iter().map(|m| m.get(..3).unwrap_or(m).to_string()).collect();
-    vec![
+    let mut lists = vec![
         short_days,
         WEEKDAYS.iter().map(|s| s.to_string()).collect(),
         short_months,
         MONTHS.iter().map(|s| s.to_string()).collect(),
         vec!["Q1".into(), "Q2".into(), "Q3".into(), "Q4".into()],
-    ]
+    ];
+    let region = gridcraft_core::region::current();
+    if !region.is_en_us() {
+        let n = &region.spec.names;
+        lists.extend([n.weekdays_short.to_vec(), n.weekdays.to_vec(), n.months_short.to_vec(), n.months.to_vec()]);
+    }
+    lists
 }
 
 /// Fills `target` (which contains `src` at one edge) from the pattern in `src`.

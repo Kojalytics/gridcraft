@@ -1,5 +1,7 @@
 //! Format code parsing: sections, bracket tags and tokens.
 
+use gridcraft_core::region;
+
 use crate::FormatColor;
 
 /// At most this many sections are honoured (`pos;neg;zero;text`); extra ones are ignored.
@@ -106,8 +108,16 @@ pub(crate) enum SecKind {
     General,
 }
 
+/// The language of month and weekday names a `[$-409]` tag asks for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Language {
+    English,
+    German,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Section {
+    pub language: Option<Language>,
     pub toks: Vec<Tok>,
     pub color: Option<FormatColor>,
     pub cond: Option<Cond>,
@@ -248,6 +258,7 @@ fn parse_cond(s: &str) -> Option<Cond> {
 
 struct Raw {
     toks: Vec<Tok>,
+    language: Option<Language>,
     color: Option<FormatColor>,
     cond: Option<Cond>,
     currency: bool,
@@ -255,7 +266,7 @@ struct Raw {
 
 fn tokenize(src: &str) -> Raw {
     let cs: Vec<char> = src.chars().collect();
-    let mut raw = Raw { toks: Vec::new(), color: None, cond: None, currency: false };
+    let mut raw = Raw { toks: Vec::new(), language: None, color: None, cond: None, currency: false };
     let toks = &mut raw.toks;
     // With no `]` at or after a `[`, that `[` is a literal; checking this once keeps the scan linear.
     let last_close = cs.iter().rposition(|&c| c == ']');
@@ -307,6 +318,7 @@ fn tokenize(src: &str) -> Raw {
                 if let Some(p) = close {
                     let content: String = cs.get(i + 1..i + 1 + p).unwrap_or(&[]).iter().collect();
                     bracket(&mut raw_parts(toks, &mut raw.color, &mut raw.cond, &mut raw.currency), &content);
+                    raw.language = language(&content).or(raw.language);
                     i += p + 2;
                 } else {
                     push_lit(toks, "[");
@@ -397,6 +409,16 @@ fn raw_parts<'a>(toks: &'a mut Vec<Tok>, color: &'a mut Option<FormatColor>, con
     RawParts { toks, color, cond, currency }
 }
 
+/// The language in a tag such as `$-409` or `$€-407`: the low ten bits of its hexadecimal number.
+fn language(content: &str) -> Option<Language> {
+    let (_, id) = content.strip_prefix('$')?.rsplit_once('-')?;
+    match u32::from_str_radix(id.split(',').next()?, 16).ok()? & 0x3ff {
+        0x09 => Some(Language::English),
+        0x07 => Some(Language::German),
+        _ => None,
+    }
+}
+
 /// Handles the content of a `[...]` tag.
 fn bracket(p: &mut RawParts<'_>, content: &str) {
     let lc = content.trim().to_ascii_lowercase();
@@ -438,10 +460,11 @@ fn date_part(t: &Tok) -> Option<DatePart> {
 }
 
 fn analyze(raw: Raw) -> Section {
-    let Raw { mut toks, color, cond, currency } = raw;
+    let Raw { mut toks, language, color, cond, currency } = raw;
     let is_date = toks.iter().any(|t| matches!(t, Tok::Date(_)));
     let has_general = toks.iter().any(|t| matches!(t, Tok::General));
     let mut sec = Section {
+        language,
         toks: Vec::new(),
         color,
         cond,
@@ -489,6 +512,7 @@ fn analyze(raw: Raw) -> Section {
             }
             match t {
                 Tok::Date(_) | Tok::Fill(_) => out.push(t.clone()),
+                Tok::Slash => push_lit(&mut out, region::current().spec.date_separator.encode_utf8(&mut [0; 4])),
                 other => push_lit(&mut out, &other.literal_text()),
             }
             i += 1;

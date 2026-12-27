@@ -1,10 +1,11 @@
 //! Rendering a value with a parsed section.
 
 use gridcraft_core::DateSystem;
-use gridcraft_core::date::{MONTHS, WEEKDAYS, datetime_from_serial, max_serial};
+use gridcraft_core::date::{datetime_from_serial, max_serial};
+use gridcraft_core::region::{self, english_names, german_names};
 
 use crate::decimal::{decimal_digits, fixed, fixed_from_digits, format_general_fit};
-use crate::parse::{DatePart, Section, Tok};
+use crate::parse::{DatePart, Language, Section, Tok};
 
 /// Text being built plus the first repeat-fill position.
 #[derive(Default)]
@@ -80,8 +81,15 @@ pub(crate) fn render_date(sec: &Section, v: f64, sys: DateSystem) -> Option<Out>
     let second = (ms / 1000) % 60;
     let milli = ms % 1000;
     let pad = |n: i64, w: u8| if w >= 2 { format!("{:0w$}", n, w = w.min(20) as usize) } else { n.to_string() };
-    let month_name = MONTHS.get((dt.month as usize).wrapping_sub(1)).copied().unwrap_or("");
-    let day_name = WEEKDAYS.get(dt.weekday as usize).copied().unwrap_or("");
+    let region = &region::current().spec;
+    let names = match sec.language {
+        Some(Language::English) => english_names(),
+        Some(Language::German) => german_names(),
+        None => &region.names,
+    };
+    let name = |names: &[String], at: usize| names.get(at).cloned().unwrap_or_default();
+    let month = (dt.month as usize).wrapping_sub(1);
+    let weekday = dt.weekday as usize;
     let mut out = Out::default();
     for t in &sec.toks {
         match t {
@@ -96,14 +104,14 @@ pub(crate) fn render_date(sec: &Section, v: f64, sys: DateSystem) -> Option<Out>
                     }
                     DatePart::Month(n) => match n {
                         1 | 2 => pad(dt.month as i64, n),
-                        3 => month_name.chars().take(3).collect(),
-                        5 => month_name.chars().take(1).collect(),
-                        _ => month_name.to_string(),
+                        3 => name(&names.months_short, month),
+                        5 => name(&names.months, month).chars().take(1).collect(),
+                        _ => name(&names.months, month),
                     },
                     DatePart::Day(n) => match n {
                         1 | 2 => pad(dt.day as i64, n),
-                        3 => day_name.chars().take(3).collect(),
-                        _ => day_name.to_string(),
+                        3 => name(&names.weekdays_short, weekday),
+                        _ => name(&names.weekdays, weekday),
                     },
                     DatePart::Hour(n) => {
                         let h = if ampm {
@@ -117,8 +125,9 @@ pub(crate) fn render_date(sec: &Section, v: f64, sys: DateSystem) -> Option<Out>
                     DatePart::Minute(n) => pad(minute, n),
                     DatePart::Second(n) => pad(second, n),
                     DatePart::SubSec(n) => {
-                        let mut s = format!(".{:03}", milli);
-                        s.truncate(1 + (n as usize).min(3));
+                        let mut s = format!("{:03}", milli);
+                        s.truncate((n as usize).min(3));
+                        s.insert(0, region.decimal);
                         if n > 3 {
                             s.push_str(&"0".repeat(n as usize - 3));
                         }
@@ -143,6 +152,7 @@ pub(crate) fn render_date(sec: &Section, v: f64, sys: DateSystem) -> Option<Out>
 /// takes all remaining digits. `force_zero` shows `0` in the units placeholder when there are no
 /// digits. A blank `?` pads with a space, and so does the thousands separator it would carry.
 fn fill_int(toks: &[Tok], idxs: &[usize], digits: &str, thousands: bool, force_zero: bool, pieces: &mut [String]) {
+    let group = region::current().spec.group;
     let ds: Vec<char> = digits.chars().collect();
     let mut rem = ds.len();
     let mut pos = 0usize;
@@ -156,7 +166,7 @@ fn fill_int(toks: &[Tok], idxs: &[usize], digits: &str, thousands: bool, force_z
         let mut rev = String::new();
         let push_digit = |c: char, rev: &mut String, pos: &mut usize| {
             if thousands && *pos > 0 && pos.is_multiple_of(3) {
-                rev.push(',');
+                rev.push(group);
             }
             rev.push(c);
             *pos += 1;
@@ -195,7 +205,7 @@ fn with_commas(digits: &str, thousands: bool) -> String {
     let mut s = String::with_capacity(n + n / 3);
     for (i, c) in digits.chars().enumerate() {
         if i > 0 && (n - i).is_multiple_of(3) {
-            s.push(',');
+            s.push(region::current().spec.group);
         }
         s.push(c);
     }
@@ -334,7 +344,7 @@ pub(crate) fn render_number(sec: &Section, v: f64) -> Out {
         if let Some(p) = point
             && let Some(s) = pieces.get_mut(p)
         {
-            *s = ".".into();
+            *s = region::current().spec.decimal.to_string();
         }
     }
     let mut out = Out::default();

@@ -2,8 +2,9 @@
 
 use std::cmp::Ordering;
 
-use gridcraft_core::parse::parse_number_text;
-use gridcraft_core::{CellError, Value, compare_numbers, compare_text};
+use gridcraft_core::parse::parse_typed_number;
+use gridcraft_core::region;
+use gridcraft_core::{CellError, DateSystem, Value, compare_numbers, compare_text};
 
 /// Longest text criterion COUNTIF and its relatives accept, in UTF-16 code units as Excel
 /// counts them (😀 is two units); a longer one is `#VALUE!`.
@@ -109,13 +110,11 @@ impl Criterion {
         let (op, rest) = split_op(t);
         let operand = if rest.is_empty() {
             Operand::Blank
-        } else if let Some(n) = parse_number_text(rest) {
+        } else if let Some(n) = parse_typed_number(rest, DateSystem::D1900) {
             Operand::Number(n)
-        } else if rest.eq_ignore_ascii_case("TRUE") {
-            Operand::Bool(true)
-        } else if rest.eq_ignore_ascii_case("FALSE") {
-            Operand::Bool(false)
-        } else if let Some(e) = CellError::parse(rest) {
+        } else if let Some(b) = region::current().parse_boolean(rest) {
+            Operand::Bool(b)
+        } else if let Some(e) = region::current().parse_error(rest) {
             Operand::Error(e)
         } else {
             Operand::Text(rest.to_string())
@@ -150,7 +149,7 @@ impl Criterion {
                 let cell = match &v {
                     Value::Number(x) => Some(*x),
                     // Numeric text matches only for equality (COUNTIF("1") counts text "1").
-                    Value::Text(t) if matches!(self.op, Op::Eq | Op::Ne) => parse_number_text(t),
+                    Value::Text(t) if matches!(self.op, Op::Eq | Op::Ne) => parse_typed_number(t, DateSystem::D1900),
                     _ => None,
                 };
                 match cell {
