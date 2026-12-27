@@ -22,6 +22,7 @@ log = { workspace = true }
 gridcraft-xlsx = { workspace = true }
 gridcraft-chart = { workspace = true }
 gridcraft-pdf = { workspace = true }
+epaint_default_fonts = { workspace = true }
 image = { workspace = true }
 
 [dev-dependencies]

@@ -1,19 +1,24 @@
 //! A tiny, self-contained PDF 1.7 writer for GridKoja's print and PDF export.
 //!
-//! - The 14 standard fonts (no embedding) with WinAnsiEncoding, plus approximate width tables
-//!   ([`text_width`]) so callers can measure, align and wrap text.
+//! - The 14 standard fonts with WinAnsiEncoding, plus approximate width tables ([`text_width`]) so
+//!   callers can measure, align and wrap text.
+//! - Subsets of the faces a [`FontSource`] offers, for characters the standard fonts lack
+//!   ([`FontSet`]; measure with [`FontSet::text_width`]).
 //! - Vector drawing: rectangles, lines (solid or dashed), polygons, circles (Bézier), clipping.
 //! - RGBA images as RGB image XObjects with a soft mask for alpha (run-length encoded).
 //! - Coordinates are points with a **top-left origin** (y grows down); text `y` is the baseline.
 //!
-//! Streams are written uncompressed (images use the trivial RunLengthDecode filter) so the crate
-//! needs no dependencies.
+//! Streams are written uncompressed (images use the trivial RunLengthDecode filter).
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
 #![forbid(unsafe_code)]
 
+mod fonts;
 mod metrics;
 
 use std::fmt::Write as _;
+use std::rc::Rc;
+
+pub use fonts::{FaceKey, FontSet, FontSource};
 
 /// RGB colour, 0–255 per channel.
 pub type Rgb = [u8; 3];
@@ -101,6 +106,24 @@ impl Font {
         }
     }
 
+    /// The family, weight and slant [`Font::styled`] makes this font from.
+    pub fn style(self) -> (Family, bool, bool) {
+        match self {
+            Font::Helvetica => (Family::Sans, false, false),
+            Font::HelveticaBold => (Family::Sans, true, false),
+            Font::HelveticaOblique => (Family::Sans, false, true),
+            Font::HelveticaBoldOblique => (Family::Sans, true, true),
+            Font::TimesRoman => (Family::Serif, false, false),
+            Font::TimesBold => (Family::Serif, true, false),
+            Font::TimesItalic => (Family::Serif, false, true),
+            Font::TimesBoldItalic => (Family::Serif, true, true),
+            Font::Courier => (Family::Mono, false, false),
+            Font::CourierBold => (Family::Mono, true, false),
+            Font::CourierOblique => (Family::Mono, false, true),
+            Font::CourierBoldOblique => (Family::Mono, true, true),
+        }
+    }
+
     /// Picks a standard family for a font name: serif faces map to Times, monospaced ones to
     /// Courier, everything else to Helvetica.
     pub fn family_for(name: &str) -> Family {
@@ -143,7 +166,7 @@ impl Font {
     }
 }
 
-/// Width of `text` in points when set in `font` at `size` points.
+/// Width of `text` in points when set in the standard `font` at `size` points.
 pub fn text_width(font: Font, size: f32, text: &str) -> f32 {
     // u64: a u32 sum overflows for ~8 million characters.
     let units: u64 = text.chars().map(|c| u64::from(font.char_width(c))).sum();
@@ -152,11 +175,16 @@ pub fn text_width(font: Font, size: f32, text: &str) -> f32 {
 
 /// Unicode → WinAnsiEncoding (CP1252) byte; unmappable characters become `?`.
 pub fn win_ansi(c: char) -> u8 {
+    win_ansi_byte(c).unwrap_or(b'?')
+}
+
+/// The WinAnsiEncoding byte of a character, if it has one.
+fn win_ansi_byte(c: char) -> Option<u8> {
     let u = c as u32;
     if (0x20..0x7F).contains(&u) || (0xA0..=0xFF).contains(&u) {
-        return u as u8;
+        return Some(u as u8);
     }
-    match c {
+    Some(match c {
         '€' => 0x80,
         '‚' => 0x82,
         'ƒ' => 0x83,
@@ -185,8 +213,8 @@ pub fn win_ansi(c: char) -> u8 {
         'ž' => 0x9E,
         'Ÿ' => 0x9F,
         '\t' => b' ',
-        _ => b'?',
-    }
+        _ => return None,
+    })
 }
 
 /// A PDF literal string `( … )` for `text` in WinAnsiEncoding.
@@ -266,6 +294,7 @@ pub struct Page {
     height: f32,
     content: String,
     fonts: [bool; 12],
+    set: Rc<FontSet>,
     images: Vec<ImageData>,
     depth: u32,
 }
@@ -282,6 +311,10 @@ impl Page {
     }
     pub fn height(&self) -> f32 {
         self.height
+    }
+    /// The document's fonts, to measure text with.
+    pub fn fonts(&self) -> &Rc<FontSet> {
+        &self.set
     }
     fn y(&self, y: f32) -> f32 {
         self.height - y
@@ -459,26 +492,48 @@ impl Page {
         if text.is_empty() || !extent(size) || !finite(&[x, y]) {
             return;
         }
+        let (sn, cs) = if angle.is_finite() { angle.sin_cos() } else { (0.0, 1.0) };
+        let Some(pieces) = self.set.clone().pieces(font, size.min(10_000.0), text) else {
+            return self.standard_text(x, y, size, font, color, text, (sn, cs));
+        };
+        for piece in pieces {
+            let (px, py) = (x + piece.x * cs, y + piece.x * sn);
+            match piece.content {
+                fonts::Content::Standard(t) => self.standard_text(px, py, size, font, color, &t, (sn, cs)),
+                fonts::Content::Embedded { font, ops, actual_text } => {
+                    let s = self.text_object(px, py, size, &format!("E{}", font + 1), color, &ops, (sn, cs));
+                    match actual_text {
+                        Some(t) => self.op(&format!("/Span << /ActualText <FEFF{}> >> BDC\n{s}\nEMC", fonts::utf16_hex(&t))),
+                        None => self.op(&s),
+                    }
+                }
+            }
+        }
+    }
+
+    fn standard_text(&mut self, x: f32, y: f32, size: f32, font: Font, color: Rgb, text: &str, turn: (f32, f32)) {
         let fi = font.index();
         if let Some(f) = self.fonts.get_mut(fi) {
             *f = true;
         }
-        let (sn, cs) = if angle.is_finite() { angle.sin_cos() } else { (0.0, 1.0) };
+        let s = self.text_object(x, y, size, &format!("F{}", fi + 1), color, &format!("{} Tj", pdf_string(text)), turn);
+        self.op(&s);
+    }
+
+    /// `BT … ET` around text-showing operators; `turn` is the sine and cosine of the angle.
+    fn text_object(&self, x: f32, y: f32, size: f32, font: &str, color: Rgb, show: &str, (sn, cs): (f32, f32)) -> String {
         // Clockwise in y-down = counter-clockwise negated in PDF's y-up space.
-        let s = format!(
-            "BT\n{}\n/F{} {} Tf\n{} {} {} {} {} {} Tm\n{} Tj\nET",
+        format!(
+            "BT\n{}\n/{font} {} Tf\n{} {} {} {} {} {} Tm\n{show}\nET",
             rgb_op(color, false),
-            fi + 1,
             n(size.min(10_000.0)),
             n(cs),
             n(-sn),
             n(sn),
             n(cs),
             n(x),
-            n(self.y(y)),
-            pdf_string(text)
-        );
-        self.op(&s);
+            n(self.y(y))
+        )
     }
 
     /// Draws an RGBA image (`pw`×`ph` pixels, row-major, straight alpha) into the box
@@ -515,6 +570,7 @@ pub struct Info {
 #[derive(Default)]
 pub struct PdfDoc {
     pages: Vec<Page>,
+    fonts: Rc<FontSet>,
     pub info: Info,
 }
 
@@ -565,13 +621,7 @@ fn pdf_text_string(text: &str) -> String {
     if text.chars().all(|c| matches!(c, ' '..='~')) {
         return pdf_string(&text);
     }
-    let mut s = String::with_capacity(text.len() * 4 + 6);
-    s.push_str("<FEFF");
-    for unit in text.encode_utf16() {
-        let _ = write!(s, "{unit:04X}");
-    }
-    s.push('>');
-    s
+    format!("<FEFF{}>", fonts::utf16_hex(&text))
 }
 
 impl PdfDoc {
@@ -579,11 +629,16 @@ impl PdfDoc {
         PdfDoc::default()
     }
 
+    /// A document that embeds glyphs from `fonts` for text the standard fonts can't show.
+    pub fn with_fonts(fonts: FontSet) -> PdfDoc {
+        PdfDoc { fonts: Rc::new(fonts), ..PdfDoc::default() }
+    }
+
     /// Adds a page of `width_pt` × `height_pt` points and returns it for drawing.
     pub fn add_page(&mut self, width_pt: f32, height_pt: f32) -> &mut Page {
         let width = if width_pt.is_finite() { width_pt.clamp(3.0, 14_400.0) } else { 612.0 };
         let height = if height_pt.is_finite() { height_pt.clamp(3.0, 14_400.0) } else { 792.0 };
-        self.pages.push(Page { width, height, content: String::new(), fonts: [false; 12], images: Vec::new(), depth: 0 });
+        self.pages.push(Page { width, height, content: String::new(), fonts: [false; 12], set: self.fonts.clone(), images: Vec::new(), depth: 0 });
         let i = self.pages.len() - 1;
         &mut self.pages[i]
     }
@@ -627,6 +682,11 @@ impl PdfDoc {
                 let enc = if name.starts_with("Symbol") { "" } else { " /Encoding /WinAnsiEncoding" };
                 objects.push((*id, format!("<< /Type /Font /Subtype /Type1 /BaseFont /{name}{enc} >>").into_bytes()));
             }
+        }
+        for i in 0..self.fonts.embedded() {
+            let _ = write!(font_dict, "/E{} {} 0 R ", i + 1, next);
+            objects.extend(self.fonts.objects(i, next));
+            next += fonts::OBJECTS_PER_FONT;
         }
         for page in &mut self.pages {
             while page.depth > 0 {

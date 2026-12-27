@@ -15,5 +15,10 @@ Third-party material
 This product bundles third-party material under its own licenses, listed below. The per-file
 list (author, source, license) is in ATTRIBUTION.md.
 
-None: every bundled asset is original to GridCraft. Builds made with craft-fonts
+Fonts that come with the egui library (crate epaint_default_fonts), drawn on screen and embedded
+as subsets in exported and printed PDFs when the computer has no font for a character:
+- Noto Emoji, Copyright 2013 Google Inc., SIL Open Font License 1.1.
+- Ubuntu Light, Copyright 2011 Canonical Ltd, Ubuntu Font Licence 1.0.
+
+Every other bundled asset is original to GridCraft. Builds made with craft-fonts
 (CRAFT_FONTS_DIR) embed the fonts listed in ATTRIBUTION.md under the SIL Open Font License 1.1.

@@ -39,6 +39,11 @@ sha2 = { version = "0.11", default-features = false }
 aes = { version = "0.9", default-features = false }
 sha1 = { version = "0.11", default-features = false }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
+# PDF export: cutting fonts down to the glyphs in use, shaping (the version egui uses) and
+# right-to-left order.
+subsetter = { version = "0.2.6", default-features = false }
+harfrust = { version = "0.12", default-features = false, features = ["std"] }
+unicode-bidi = { version = "0.3.18", default-features = false, features = ["std", "hardcoded-data"] }
 
 # ui
 egui = "0.36"
@@ -52,7 +57,8 @@ sys-locale = "0.3"
 # Font parser egui's epaint uses; the UI validates system font files with it before handing them
 # to egui, which panics on a file it can't parse. Same version as epaint's, so no second copy.
 skrifa = { version = "0.44", default-features = false, features = ["std"] }
-# Real font bytes for tests (Ubuntu Light, compiled into epaint).
+# egui's built-in fonts (compiled into epaint): last resort of the PDF export, and real font bytes
+# for tests.
 epaint_default_fonts = "0.36"
 
 [workspace.lints.rust]
