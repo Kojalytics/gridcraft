@@ -888,6 +888,24 @@ fn filter_on_a_selected_header_row_covers_the_data_below() {
 }
 
 #[test]
+fn a_table_filters_itself_beside_the_sheet_filter() {
+    let mut s = s();
+    for (c, v) in [("A1", "Item"), ("B1", "Qty"), ("A2", "Pen"), ("B2", "4"), ("A3", "Ink"), ("B3", "9"), ("A4", "Pen"), ("B4", "1")] {
+        s.execute("cell.set", json!({"cell": c, "input": v})).unwrap();
+    }
+    s.execute("insert.table", json!({"range": "A1:B4", "name": "Stock"})).unwrap();
+    let r = s.execute("data.filterBy", json!({"table": "Stock", "column": "A", "values": ["Pen"]})).unwrap();
+    assert_eq!(r["hiddenRows"], 1);
+    let sh = s.active().unwrap().wb.active().unwrap();
+    assert!(sh.autofilter.is_none(), "Excel can't open a sheet filter that lies over a table");
+    assert!(sh.is_row_filtered(2) && sh.tables[0].filter.len() == 1);
+    s.execute("data.filterBy", json!({"table": "Stock", "column": "A", "clear": true})).unwrap();
+    let sh = s.active().unwrap().wb.active().unwrap();
+    assert!(!sh.is_row_hidden(2) && sh.tables[0].filter.is_empty());
+    assert!(s.execute("data.filterBy", json!({"table": "None", "column": "A", "clear": true})).is_err());
+}
+
+#[test]
 fn protection_passwords_stay_out_of_the_journal_and_recorded_scripts() {
     const PW: &str = "synthetic-pw-7319";
     let mut s = s();

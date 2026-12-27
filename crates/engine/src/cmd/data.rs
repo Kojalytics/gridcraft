@@ -40,7 +40,7 @@ pub fn specs() -> Vec<CommandSpec> {
             "Filter Column",
             [],
             None,
-            "{column: \"B\" (or 0-based offset), values?: [..], blanks?: bool, custom?: {op: \">\", value: \"10\", op2?, value2?, and?}, top?: {count, bottom?, percent?}, aboveAverage?: bool, clear?: bool}",
+            "{column: \"B\" (or 0-based offset), table?: name (its own filter instead of the sheet's), values?: [..], blanks?: bool, custom?: {op: \">\", value: \"10\", op2?, value2?, and?}, top?: {count, bottom?, percent?}, aboveAverage?: bool, clear?: bool}",
             has_doc,
             filter_by
         ),
@@ -493,7 +493,15 @@ fn install_filter(s: &mut Session, p: &Json) -> Result<Json> {
 fn filter_by(s: &mut Session, p: &Json) -> Result<Json> {
     let sheet = s.doc()?.wb.active_sheet;
     let Some(sh) = s.doc()?.wb.sheet(sheet) else { return Err(EngineError::NoDocument) };
-    let af = match &sh.autofilter {
+    let table = p.get("table").and_then(Json::as_str).map(str::to_string);
+    let of_table = match &table {
+        Some(name) => {
+            let t = sh.tables.iter().find(|t| t.name.eq_ignore_ascii_case(name)).ok_or_else(|| bad("data.filterBy", "no such table"))?;
+            Some(table_filter(t))
+        }
+        None => None,
+    };
+    let af = match of_table.as_ref().or(sh.autofilter.as_ref()) {
         Some(a) => a.clone(),
         None => {
             install_filter(s, &json!({}))?;
@@ -532,13 +540,25 @@ fn filter_by(s: &mut Session, p: &Json) -> Result<Json> {
     };
     edit(s, |cx| {
         let sh = cx.sheet_mut(sheet)?;
-        if let Some(a) = sh.autofilter.as_mut() {
-            a.criteria.retain(|(o, _)| *o != off);
+        let own = match &table {
+            Some(name) => sh.tables.iter_mut().find(|t| t.name.eq_ignore_ascii_case(name)).map(|t| &mut t.filter),
+            None => sh.autofilter.as_mut().map(|a| &mut a.criteria),
+        };
+        if let Some(criteria) = own {
+            criteria.retain(|(o, _)| *o != off);
             if let Some(c) = crit.clone() {
-                a.criteria.push((off, c));
+                criteria.push((off, c));
             }
         }
-        apply_filter(&mut cx.wb, sheet);
+        match &table {
+            Some(name) => {
+                let filter = cx.wb.sheet(sheet).and_then(|sh| sh.tables.iter().find(|t| t.name.eq_ignore_ascii_case(name)).map(table_filter));
+                if let Some(af) = filter {
+                    apply_criteria(&mut cx.wb, sheet, &af);
+                }
+            }
+            None => apply_filter(&mut cx.wb, sheet),
+        }
         cx.structural = true;
         Ok(Json::Null)
     })?;
@@ -583,8 +603,19 @@ fn custom_ok(v: &Value, text: &str, op: &str, crit: &str) -> bool {
 
 /// Hides rows of the autofilter range that fail any criterion.
 pub(crate) fn apply_filter(wb: &mut Workbook, sheet: usize) {
+    let Some(af) = wb.sheet(sheet).and_then(|sh| sh.autofilter.clone()) else { return };
+    apply_criteria(wb, sheet, &af);
+}
+
+/// A table's own filter: its header and data, without the totals row.
+fn table_filter(t: &gridcraft_model::Table) -> AutoFilter {
+    let end = t.data_range().map_or(t.range.end, |d| d.end);
+    AutoFilter { range: RangeRef::new(t.range.start, end), criteria: t.filter.clone() }
+}
+
+/// Hide the rows below the header of `af` that don't meet its criteria.
+fn apply_criteria(wb: &mut Workbook, sheet: usize, af: &AutoFilter) {
     let Some(sh) = wb.sheet(sheet) else { return };
-    let Some(af) = sh.autofilter.clone() else { return };
     let r = af.range;
     let mut hide = Vec::new();
     // Precompute per-criterion top10 threshold and average once, not per row.
